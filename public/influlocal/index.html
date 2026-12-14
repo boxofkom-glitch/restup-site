@@ -34,6 +34,7 @@ a{color:var(--acc)}.wrap{overflow-x:auto}
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=v=>v==null?'':String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num=v=>Number(v||0), fmt=v=>num(v).toLocaleString('fr-FR',{maximumFractionDigits:2});
+const needPwd=/type=(invite|recovery|signup)/.test(location.hash);
 let key=INFLU_KEY||localStorage.getItem('influ_key')||'', sb, view='dash', cache={};
 
 const TABLES={
@@ -51,14 +52,12 @@ function setupScreen(){
 function loginScreen(msg=''){
  app.innerHTML=`<div class="center card"><b>Influ <span style="color:var(--acc)">Local</span></b><p class="mut">Connexion à l'espace influence RESTUP</p>
  <label>Email</label><input id="e" type="email"><p></p><label>Mot de passe</label><input id="p" type="password"><p></p>
- <button class="btn" id="li">Se connecter</button> <button class="ghost" id="su">Créer un compte</button>
+ <button class="btn" id="li">Se connecter</button> <button class="ghost" id="fg">Mot de passe oublié</button>
  <p class="err" id="m">${esc(msg)}</p><p class="mut"><a href="#" id="rk">Changer la clé Supabase</a></p></div>`;
- const go=async up=>{const email=$('#e').value.trim(),password=$('#p').value;
-  const r=up?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
-  if(r.error)return $('#m').textContent=r.error.message;
-  if(up&&!r.data.session)return $('#m').textContent='Compte créé. Confirme ton email puis connecte-toi.';
-  render();};
- $('#li').onclick=()=>go(0);$('#su').onclick=()=>go(1);
+ $('#li').onclick=async()=>{const r=await sb.auth.signInWithPassword({email:$('#e').value.trim(),password:$('#p').value});
+  if(r.error)return $('#m').textContent='Email ou mot de passe incorrect.';render();};
+ $('#fg').onclick=async()=>{const email=$('#e').value.trim();if(!email)return $('#m').textContent='Écris ton email d\'abord.';
+  await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});$('#m').textContent='Email envoyé : clique sur le lien reçu pour choisir un nouveau mot de passe.';};
  $('#rk').onclick=e=>{e.preventDefault();localStorage.removeItem('influ_key');location.reload();};
 }
 
@@ -107,10 +106,18 @@ async function list(t){
  $('#m').querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{const r=rows.find(x=>x.id==b.dataset.e);editId=r.id;T.champs.forEach(([k])=>f.elements[k].value=r[k]??'');f.querySelector('.btn').textContent='Enregistrer';scrollTo(0,0);});
 }
 
+function pwdScreen(){
+ app.innerHTML=`<div class="center card"><b>Choisis ton mot de passe</b><p class="mut">Tu l'utiliseras ensuite pour te connecter avec ton email.</p>
+ <input id="p1" type="password" placeholder="Nouveau mot de passe (8 caractères min.)"><p></p><button class="btn" id="ok">Valider</button><p class="err" id="m"></p></div>`;
+ $('#ok').onclick=async()=>{const password=$('#p1').value;if(password.length<8)return $('#m').textContent='8 caractères minimum.';
+  const r=await sb.auth.updateUser({password});if(r.error)return $('#m').textContent=r.error.message;history.replaceState(null,'',location.pathname);pwdDone=1;render();};
+}
+let pwdDone=0;
 async function render(){
  if(!key)return setupScreen();
  sb=sb||supabase.createClient(INFLU_URL,key);
  const {data}=await sb.auth.getSession();if(!data.session)return loginScreen();
+ if(needPwd&&!pwdDone)return pwdScreen();
  shell();
  try{view=='dash'?await dash():await list(view);}catch(e){$('#m').innerHTML=`<p class="err">Erreur : ${esc(e.message)}</p>`;}
 }
