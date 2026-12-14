@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Influ Local — RESTUP</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--txt:#eef0f4;--mut:#9aa3b2;--acc:#ff5a36;--ok:#2ecc71}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;align-items:center;gap:16px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:18px}header b span{color:var(--acc)}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav button{background:none;border:1px solid var(--line);color:var(--mut);padding:8px 14px;border-radius:8px;cursor:pointer}
+nav button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+#out{margin-left:auto}main{padding:20px;max-width:1200px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.kpi small{color:var(--mut)}.kpi div{font-size:24px;font-weight:700;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:500}
+input,select,textarea{background:#0f1115;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:8px;width:100%;font:inherit}
+form.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end}
+label{font-size:12px;color:var(--mut);display:block}
+.btn{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;font-weight:600}
+.ghost{background:none;border:1px solid var(--line);color:var(--mut);border-radius:6px;padding:4px 8px;cursor:pointer}
+.center{max-width:380px;margin:60px auto}.mut{color:var(--mut);font-size:13px}.err{color:#ff6b6b;font-size:13px}
+a{color:var(--acc)}.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="../portail/vendor/supabase.js"></script>
+<script src="config.js"></script>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=v=>v==null?'':String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>Number(v||0), fmt=v=>num(v).toLocaleString('fr-FR',{maximumFractionDigits:2});
+let key=INFLU_KEY||localStorage.getItem('influ_key')||'', sb, view='dash', cache={};
+
+const TABLES={
+ campagnes:{titre:'Campagnes',champs:[['nom','Nom','text',1],['client','Client'],['ville','Ville'],['date_debut','Début','date'],['date_fin','Fin','date'],['budget','Budget (€)','number'],['statut','Statut',['en_cours','terminee','en_preparation']],['notes','Notes']]},
+ createurs:{titre:'Créateurs',champs:[['nom','Nom','text',1],['handle','@ TikTok'],['ville','Ville'],['abonnes','Abonnés','number'],['engagement','Engagement (%)','number'],['statut','Statut',['a_contacter','contacte','valide','refuse']],['contact','Contact'],['notes','Notes']]},
+ publications:{titre:'Publications',champs:[['campagne_id','Campagne','ref:campagnes'],['createur_id','Créateur','ref:createurs'],['url','Lien vidéo'],['date_pub','Date','date'],['vues','Vues','number'],['likes','Likes','number'],['commentaires','Commentaires','number'],['partages','Partages','number'],['cout','Coût (€)','number'],['statut','Statut',['prevue','publiee','annulee']]]}
+};
+
+function setupScreen(){
+ app.innerHTML=`<div class="center card"><b>Première connexion</b><p class="mut">Colle ici la clé « publishable » (ou « anon public ») de ton projet Supabase <b>restup-influence</b> : Supabase › Project Settings › API Keys.</p>
+ <input id="k" placeholder="sb_publishable_... ou eyJ..."><p></p><button class="btn" id="s">Enregistrer</button></div>`;
+ $('#s').onclick=()=>{const v=$('#k').value.trim(); if(v){localStorage.setItem('influ_key',v); location.reload();}};
+}
+
+function loginScreen(msg=''){
+ app.innerHTML=`<div class="center card"><b>Influ <span style="color:var(--acc)">Local</span></b><p class="mut">Connexion à l'espace influence RESTUP</p>
+ <label>Email</label><input id="e" type="email"><p></p><label>Mot de passe</label><input id="p" type="password"><p></p>
+ <button class="btn" id="li">Se connecter</button> <button class="ghost" id="su">Créer un compte</button>
+ <p class="err" id="m">${esc(msg)}</p><p class="mut"><a href="#" id="rk">Changer la clé Supabase</a></p></div>`;
+ const go=async up=>{const email=$('#e').value.trim(),password=$('#p').value;
+  const r=up?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
+  if(r.error)return $('#m').textContent=r.error.message;
+  if(up&&!r.data.session)return $('#m').textContent='Compte créé. Confirme ton email puis connecte-toi.';
+  render();};
+ $('#li').onclick=()=>go(0);$('#su').onclick=()=>go(1);
+ $('#rk').onclick=e=>{e.preventDefault();localStorage.removeItem('influ_key');location.reload();};
+}
+
+async function load(t){const {data,error}=await sb.from(t).select('*').order('id',{ascending:false});if(error)throw error;return cache[t]=data;}
+const nameOf=(t,id)=>(cache[t]||[]).find(r=>r.id==id)?.nom||'';
+
+function shell(){
+ app.innerHTML=`<header><b>Influ <span>Local</span></b><nav>${[['dash','Tableau de bord'],...Object.entries(TABLES).map(([k,v])=>[k,v.titre])].map(([k,l])=>`<button data-v="${k}" class="${view==k?'on':''}">${l}</button>`).join('')}</nav><button class="ghost" id="out">Déconnexion</button></header><main id="m"><p class="mut">Chargement…</p></main>`;
+ app.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;render();});
+ $('#out').onclick=async()=>{await sb.auth.signOut();render();};
+}
+
+async function dash(){
+ const [camps,creas,pubs]=await Promise.all(['campagnes','createurs','publications'].map(load));
+ const sum=(a,f)=>a.reduce((s,r)=>s+num(r[f]),0), V=sum(pubs,'vues'),L=sum(pubs,'likes'),C=sum(pubs,'commentaires'),P=sum(pubs,'partages'),K=sum(pubs,'cout');
+ const rows=camps.map(c=>{const p=pubs.filter(x=>x.campagne_id==c.id),v=sum(p,'vues'),k=sum(p,'cout'),eng=sum(p,'likes')+sum(p,'commentaires')+sum(p,'partages');
+  return `<tr><td>${esc(c.nom)}</td><td>${esc(c.client)}</td><td>${esc(c.ville)}</td><td>${p.length}</td><td>${fmt(v)}</td><td>${v?fmt(eng/v*100)+' %':'–'}</td><td>${fmt(k)} €</td><td>${v?fmt(k/v*1000)+' €':'–'}</td><td>${esc(c.statut)}</td></tr>`}).join('');
+ $('#m').innerHTML=`<div class="kpis">${[['Campagnes',camps.length],['Créateurs',creas.length],['Publications',pubs.length],['Vues totales',fmt(V)],['Engagement',V?fmt((L+C+P)/V*100)+' %':'–'],['Coût total',fmt(K)+' €'],['CPM moyen',V?fmt(K/V*1000)+' €':'–']].map(([l,v])=>`<div class="kpi"><small>${l}</small><div>${v}</div></div>`).join('')}</div>
+ <div class="card wrap"><b>Résultats par campagne</b><table><tr><th>Campagne</th><th>Client</th><th>Ville</th><th>Vidéos</th><th>Vues</th><th>Engagement</th><th>Coût</th><th>CPM</th><th>Statut</th></tr>${rows||'<tr><td colspan=9 class="mut">Aucune campagne pour l\'instant.</td></tr>'}</table></div>`;
+}
+
+function field([k,l,type='text',req]){
+ let inp;
+ if(Array.isArray(type))inp=`<select name="${k}">${type.map(o=>`<option>${o}</option>`).join('')}</select>`;
+ else if(type.startsWith('ref:')){const t=type.slice(4);inp=`<select name="${k}"><option value="">—</option>${(cache[t]||[]).map(r=>`<option value="${r.id}">${esc(r.nom)}</option>`).join('')}</select>`;}
+ else inp=`<input name="${k}" type="${type}" ${type=='number'?'step="any"':''} ${req?'required':''}>`;
+ return `<div><label>${l}</label>${inp}</div>`;
+}
+
+function cell(c,r){const [k,,type='text']=c,v=r[k];
+ if(typeof type=='string'&&type.startsWith('ref:'))return esc(nameOf(type.slice(4),v));
+ if(k=='url'&&v)return `<a href="${esc(v)}" target="_blank" rel="noopener">voir</a>`;
+ if(k=='handle'&&v)return `<a href="https://www.tiktok.com/@${esc(String(v).replace('@',''))}" target="_blank" rel="noopener">@${esc(String(v).replace('@',''))}</a>`;
+ return type=='number'?fmt(v):esc(v);}
+
+async function list(t){
+ const T=TABLES[t];
+ if(t=='publications')await Promise.all([load('campagnes'),load('createurs')]);
+ const rows=await load(t);
+ $('#m').innerHTML=`<div class="card"><b>Ajouter — ${T.titre}</b><p></p><form class="grid" id="f">${T.champs.map(field).join('')}<div><button class="btn">Ajouter</button></div></form><p class="err" id="er"></p></div>
+ <div class="card wrap"><table><tr>${T.champs.map(c=>`<th>${c[1]}</th>`).join('')}<th></th></tr>${rows.map(r=>`<tr>${T.champs.map(c=>`<td>${cell(c,r)}</td>`).join('')}<td><button class="ghost" data-e="${r.id}">Modifier</button> <button class="ghost" data-d="${r.id}">✕</button></td></tr>`).join('')||`<tr><td class="mut" colspan="${T.champs.length+1}">Rien pour l'instant.</td></tr>`}</table></div>`;
+ let editId=null;const f=$('#f');
+ f.onsubmit=async e=>{e.preventDefault();const o={};T.champs.forEach(([k,,type='text'])=>{let v=f.elements[k].value;o[k]=v===''?null:(type=='number'||String(type).startsWith('ref:'))?Number(v):v;});
+  const r=editId?await sb.from(t).update(o).eq('id',editId):await sb.from(t).insert(o);if(r.error)return $('#er').textContent=r.error.message;list(t);};
+ $('#m').querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(!confirm('Supprimer cette ligne ?'))return;const r=await sb.from(t).delete().eq('id',b.dataset.d);if(r.error)return alert(r.error.message);list(t);});
+ $('#m').querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>{const r=rows.find(x=>x.id==b.dataset.e);editId=r.id;T.champs.forEach(([k])=>f.elements[k].value=r[k]??'');f.querySelector('.btn').textContent='Enregistrer';scrollTo(0,0);});
+}
+
+async function render(){
+ if(!key)return setupScreen();
+ sb=sb||supabase.createClient(INFLU_URL,key);
+ const {data}=await sb.auth.getSession();if(!data.session)return loginScreen();
+ shell();
+ try{view=='dash'?await dash():await list(view);}catch(e){$('#m').innerHTML=`<p class="err">Erreur : ${esc(e.message)}</p>`;}
+}
+render();
+</script>
+</body>
+</html>
